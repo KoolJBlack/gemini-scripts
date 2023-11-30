@@ -4,6 +4,7 @@
 # Supports android
 
 import os
+import stat
 from pathlib import Path
 import subprocess
 from typing import List, Optional
@@ -22,12 +23,27 @@ iree_tmp_path = Path(os.getenv("IREE_TMP"))
 # ============= Utils =============
 
 
-def run_command(command: List[str]):
+def format_command_list(command: List[str]):
+    formatted_commands = list(map(lambda x: x + " \\", command))
+    formatted_commands[-1] = formatted_commands[-1][:-2]  # Remove the last slash
+    formatted_commands = "\n".join(formatted_commands)
+    return formatted_commands
+
+
+def run_command(command: List[str], shell: bool = False):
     """Run command string"""
+    formatted_commands = format_command_list(command)
     if PRINT_COMMANDS:
-        print("\n".join(command))
+        separator_len = 10
+        print("=" * separator_len + "-->")
+        print(formatted_commands)
+        print("=" * separator_len)
     if not DRY_RUN:
-        subprocess.run(command)
+        if shell:
+            print(f"formatted_commands type: {type(formatted_commands)}")
+            subprocess.run(formatted_commands, shell=True)
+        else:
+            subprocess.run(command)
     else:
         print(f"Not running command |{command[0]}...| due to DRY_RUN")
 
@@ -56,20 +72,27 @@ def extract_gemini_signature(mlir_path: Path) -> List[str]:
 def compile_model(
     input_mlir_path: Path,
     output_vmfb_path: Path,
-    iree_llvmcpu_target_cpu: Optional[str],
-    iree_llvmcpu_target_triple: Optional[str],
+    iree_llvmcpu_target_cpu: Optional[str] = None,
+    iree_llvmcpu_target_triple: Optional[str] = None,
+    iree_llvmcpu_target_cpu_features: Optional[str] = None,
     data_tiling: bool = False,
     microkernels: bool = False,
+    iree_llvmcpu_link_embedded: bool = False,
+    iree_hal_dump_executable_files_to: Optional[Path] = None,
 ) -> None:
+    link_embedded = "false"
+    if iree_llvmcpu_link_embedded:
+        link_embedded = "true"
+
     """Compile model with options."""
     compile_cpu_command = [
         f"{os.getenv('IREE_BUILD')}/tools/iree-compile",
         "--iree-input-type=stablehlo",
         "--iree-hal-target-backends=llvm-cpu",
-        "--iree-llvmcpu-link-embedded=true",
-        "--iree-vm-emit-polyglot-zip=false",
-        "--iree-llvmcpu-debug-symbols=false",
-        "--iree-vm-bytecode-module-strip-source-map=true",
+        f"--iree-llvmcpu-link-embedded={link_embedded}",
+        "--iree-vm-emit-polyglot-zip=true",
+        "--iree-llvmcpu-debug-symbols=true",
+        "--iree-vm-bytecode-module-strip-source-map=false",
         "--mlir-print-debuginfo",
     ]
     if iree_llvmcpu_target_cpu:
@@ -84,14 +107,18 @@ def compile_model(
         compile_cpu_command.extend(
             [
                 "--iree-opt-data-tiling",
-                # "--iree-llvmcpu-target-cpu-features=+dotprod",
-                # "--iree-llvmcpu-target-cpu-features=+dotprod,+i8mm",
             ]
         )
     if microkernels:
         compile_cpu_command.extend(
             [
-                "--iree-llvmcpu-enable-microkernels",
+                "--iree-llvmcpu-enable-ukernels=all",
+            ]
+        )
+    if iree_hal_dump_executable_files_to:
+        compile_cpu_command.extend(
+            [
+                f"--iree-hal-dump-executable-files-to={iree_hal_dump_executable_files_to}",
             ]
         )
     compile_cpu_command.extend(
@@ -101,6 +128,8 @@ def compile_model(
             str(output_vmfb_path),
         ]
     )
+    if iree_llvmcpu_target_cpu_features:
+        compile_cpu_command.extend(iree_llvmcpu_target_cpu_features)
     if OVERWRITE_COMPILATION or not output_vmfb_path.exists():
         run_command(compile_cpu_command)
 
@@ -110,6 +139,8 @@ class TextFileWriter:
         self.file_path = file_path
         if clear_on_start and self.file_path.exists():
             file_path.unlink()
+        
+
 
     def write_lines(self, lines: List[str]):
         with open(self.file_path, "a+t") as f:
@@ -119,12 +150,25 @@ class TextFileWriter:
     def write_line(self, line: str):
         with open(self.file_path, "a+t") as f:
             f.write(line + "\n")
+    
+    def make_exec(self):
+        # Make file exec
+        st = os.stat(self.file_path)
+        os.chmod(self.file_path, st.st_mode | stat.S_IEXEC)
+
+def print_file_size(file_path: Path):
+    file_stats = os.stat(file_path)
+    # megabytes = file_stats.st_size / (1024 * 1024)
+    gigabytes = file_stats.st_size / (1024 * 1024 * 1024)
+    print(f"Size of {file_path.name} -- GigaBytes: {gigabytes}")
+    # print(f" -- MegaBytes: {megabytes}")
+    # print(f" -- GigaBytes: {gigabytes}")
 
 
 # ============= Useful Functions =============
 
 
-def compile_profile_local(root_model_path: Path):
+def compile_profile_local(root_model_path: Path, show_sudo_benchmark: bool = True):
     print("=== running compiling local Linux ===")
     # Glob all of the file paths to compile and benchmark under the input root dir.
     mlir_paths = root_model_path.glob("**/*.mlir")
@@ -134,35 +178,71 @@ def compile_profile_local(root_model_path: Path):
     mlir_paths.sort(key=lambda path: path.parent.name)
 
     for mlir_path in mlir_paths:
-        model_name = mlir_path.stem
-        parent_dir_name = mlir_path.parent.name
-        compiled_model_path = Path.cwd().joinpath(
-            "vmfb", mlir_path.with_suffix(".vmfb").name
-        )
-        print(f"\nProcessing model: {parent_dir_name} : {model_name}")
-
-        print(f"Running compilation on {mlir_path}")
-        compile_model(
-            input_mlir_path=mlir_path,
-            output_vmfb_path=compiled_model_path,
-            iree_llvmcpu_target_cpu="znver2",
-            iree_llvmcpu_target_triple="x86_64-unknown-linux-gnu",
-        )
-
-        # Extract the run argument inputs from the mlir file
-        # Cheat by assuming the second line of the mlir file is always func.func.
-        inputs = extract_gemini_signature(mlir_path)
-
-        print(f"Running benchmark-module on {compiled_model_path}")
-        run_benchmark_command = [
-            f"{os.getenv('IREE_BUILD')}/tools/iree-benchmark-module",
-            f"--module={compiled_model_path}",
-            "--device=local-task",
-            "--function=main",
-            "--print_statistics",
+        # Compile with 4 variants to test data_tiling and microkernels
+        options_combinations = [
+            # {"data_tiling": False, "microkernels": False},
+            # {"data_tiling": True, "microkernels": False},
+            # {"data_tiling": False, "microkernels": True},
+            {"data_tiling": True, "microkernels": True},
         ]
-        run_benchmark_command.extend(inputs)
-        run_command(run_benchmark_command)
+        for options in options_combinations:
+            data_tiling = options["data_tiling"]
+            microkernels = options["microkernels"]
+
+            model_name = mlir_path.stem
+            if model_name.startswith("lm."):
+                model_name = model_name[3:]
+            if data_tiling:
+                model_name += "-data_tiling"
+            if microkernels:
+                model_name += "-microkernels"
+
+            parent_dir_name = mlir_path.parent.name
+            vmfb_path = (
+                iree_tmp_path.joinpath(
+                    "gemini",
+                    "vmfb",
+                )
+                .joinpath(parent_dir_name + "-" + model_name)
+                .with_suffix(".vmfb")
+            )
+
+            print(f"\nProcessing model: {parent_dir_name} : {model_name}")
+
+            print(f"Running compilation on {mlir_path}")
+            compile_model(
+                input_mlir_path=mlir_path,
+                output_vmfb_path=vmfb_path,
+                iree_llvmcpu_target_cpu="znver2",
+                iree_llvmcpu_target_triple="x86_64-unknown-linux-gnu",
+                iree_hal_dump_executable_files_to=Path("/tmp/iree-benchmarks"),
+            )
+
+            # Extract the run argument inputs from the mlir file
+            # Cheat by assuming the second line of the mlir file is always func.func.
+            inputs = extract_gemini_signature(mlir_path)
+
+            print(f"Running benchmark-module on {vmfb_path}")
+            run_benchmark_command = [
+                "IREE_PRESERVE_DYLIB_TEMP_FILES=/tmp/dylib",
+                f"{os.getenv('IREE_BUILD')}/tools/iree-benchmark-module",
+                f"--module={vmfb_path}",
+                "--device=local-task",
+                "--function=main",
+                "--print_statistics",
+            ]
+            run_benchmark_command.extend(inputs)
+            run_command(run_benchmark_command, shell=True)
+            if show_sudo_benchmark:
+                run_benchmark_command.insert(0, 'sudo sh -c "ulimit -n 50000 &&')
+                run_benchmark_command[-1] += ' "'
+                formatted_commands = format_command_list(run_benchmark_command)
+                separator_len = 10
+                print(
+                    "=" * separator_len + "sudo_benchmark" + "=" * separator_len + "-->"
+                )
+                print(formatted_commands)
+                print("=" * separator_len)
 
 
 def compile_android(root_model_path: Path, adb_commands_path: Optional[Path]):
@@ -177,60 +257,108 @@ def compile_android(root_model_path: Path, adb_commands_path: Optional[Path]):
         file_writer = TextFileWriter(Path(adb_commands_path))
 
     for mlir_path in mlir_paths:
-        model_name = mlir_path.stem
-        parent_dir_name = mlir_path.parent.name
-        vmfb_path = iree_tmp_path.joinpath(
-            "android_root", "models", "llvm-cpu"
-        ).joinpath(parent_dir_name + "-" + mlir_path.with_suffix(".vmfb").name[3:])
-        print(f"\nProcessing android model: {parent_dir_name} : {model_name}")
+        # Compile with 4 variants to test data_tiling and microkernels
+        options_combinations = [
+            {"data_tiling": False, "microkernels": False},
+            {"data_tiling": True, "microkernels": False},
+            {"data_tiling": False, "microkernels": True},
+            {"data_tiling": True, "microkernels": True},
+        ]
+        for options in options_combinations:
+            data_tiling = options["data_tiling"]
+            microkernels = options["microkernels"]
 
-        print(f"Running compilation on {mlir_path}")
-        compile_model(
-            input_mlir_path=mlir_path,
-            output_vmfb_path=vmfb_path,
-            iree_llvmcpu_target_cpu="cortex-a715",
-            iree_llvmcpu_target_triple="aarch64-none-linux-android29",
-        )
+            model_name = mlir_path.stem
+            if model_name.startswith("lm."):
+                model_name = model_name[3:]
+            if data_tiling:
+                model_name += "-data_tiling"
+            if microkernels:
+                model_name += "-microkernels"
 
-        # Print the command for running via adb
-        generate_adb_benchmark_command(
-            mlir_path=mlir_path,
-            vmfb_file=vmfb_path.name,
-            model_name=model_name,
-            file_writer=file_writer,
-        )
+            parent_dir_name = mlir_path.parent.name
+            vmfb_path = (
+                iree_tmp_path.joinpath("android_root", "models", "llvm-cpu")
+                .joinpath(parent_dir_name + "-" + model_name)
+                .with_suffix(".vmfb")
+            )
+            # ).joinpath(parent_dir_name + "-" + mlir_path.with_suffix(".vmfb").name[3:])
+            print(f"\nProcessing android model: {parent_dir_name} : {model_name}")
+
+            print(f"Running compilation on {mlir_path}")
+
+            iree_llvmcpu_target_cpu_features = [
+                # "--iree-llvmcpu-target-cpu-features=+dotprod",
+                # "--iree-llvmcpu-target-cpu-features=+dotprod,+i8mm",
+                # "--iree-llvmcpu-target-cpu-features=+dotprod,+fp-armv8,+fullfp16,+fp16fml,+i8mm,+lse",
+                # "--iree-llvmcpu-target-cpu-features=+reserve-x18,+bf16,+crc,+dotprod,+flagm,+fp-armv8,+fullfp16,+fp16fml,+i8mm,+lse,+mte,+pauth,+perfmon,+predres,+spe,+ras,+rcpc,+rdm,+sb,+neon,+ssbs",
+                # "--iree-llvmcpu-target-cpu-features=+reserve-x18,+bf16,+crc,+dotprod,+flagm,+fp-armv8,+fullfp16,+fp16fml,+i8mm,+lse,+mte,+pauth,+perfmon,+predres,+spe,+ras,+rcpc,+rdm,+sb,+neon,+ssbs,+sve,+sve2-bitperm,+sve2",
+                # Diego Features
+                "--iree-llvmcpu-target-cpu-features=+v9a,+fullfp16,fp-armv8,+neon,+aes,+sha2,+crc,+lse,+rdm,+complxnum,+rcpc,+sha3,+sm4,+dotprod,+fp16fml,+dit,+flagm,+ssbs,+sb,+sve2-aes,+sve2-bitperm,+sve2-sha3,+sve2-sm4,+altnzcv,+fptoint,+bf16,+i8mm,+bti"
+            ]
+            compile_model(
+                input_mlir_path=mlir_path,
+                output_vmfb_path=vmfb_path,
+                # iree_llvmcpu_target_cpu="cortex-a715",
+                iree_llvmcpu_target_triple="aarch64-none-linux-android34",
+                iree_llvmcpu_target_cpu_features=iree_llvmcpu_target_cpu_features,
+                data_tiling=data_tiling,
+                microkernels=microkernels,
+            )
+
+            # Note the file size
+            print_file_size(vmfb_path)
+
+            # Print the command for running via adb
+            generate_adb_benchmark_command(
+                mlir_path=mlir_path,
+                parent_dir_name=parent_dir_name,
+                vmfb_file=vmfb_path.name,
+                model_name=model_name,
+                file_writer=file_writer,
+            )
 
 
 def generate_adb_benchmark_command(
     mlir_path: Path,
+    parent_dir_name: str,
     vmfb_file: str,
     model_name: str,
     file_writer: Optional[TextFileWriter],
 ):
     """Prints adb command to benchmark model."""
-    taskset = "taskset -a 1e0"
+    taskset = "taskset -a 1f0"
+    pixel_8_pro_task_topology_cpu_ids = "--task_topology_cpu_ids=0,1,2,3,4"
     device_root_dir = Path("/data/local/tmp/android_root")
     benchmark_module_binary_path = device_root_dir.joinpath("iree-benchmark-module")
     android_vmfb_path = device_root_dir.joinpath("models", "llvm-cpu", vmfb_file)
 
     inputs = extract_gemini_signature(mlir_path)
     run_benchmark_command = [
+        # "IREE_PRESERVE_DYLIB_TEMP_FILES=1",
         f"adb shell {taskset} .{benchmark_module_binary_path}",
+        # f"adb shell .{benchmark_module_binary_path}",
         f"--module={android_vmfb_path}",
         "--device=local-task",
         "--function=main",
         "--print_statistics",
     ]
     run_benchmark_command.extend(inputs)
+    # run_benchmark_command.extend(
+    #     [f"{pixel_8_pro_task_topology_cpu_ids}", "--dump_task_topologies"]
+    # )
     # Add ending slash for pretty printing
     run_benchmark_command = list(map(lambda x: x + " \\", run_benchmark_command))
+    run_benchmark_command[-1] = run_benchmark_command[-1][:-2]  # Remove the last slash
     print(f"*** Command to run {mlir_path} on android:")
-    print("\n".join(run_benchmark_command)[:-2])  # Remove the last slash
+    print("\n".join(run_benchmark_command))
     print("***")
     if file_writer:
         file_writer.write_line(f"# --- Run model: {model_name}")
+        file_writer.write_line(f"echo Running model: {parent_dir_name} - {model_name}")
         file_writer.write_lines(run_benchmark_command)
         file_writer.write_line("# ---\n")
+    file_writer.make_exec()
 
 
 # ============= Main =============
@@ -245,14 +373,14 @@ def main(args: argparse.ArgumentParser):
     root_model_path = None
     if args.mlir_input:
         root_model_path = Path(args.mlir_input)
+        if not root_model_path.is_absolute():
+            root_model_path = iree_data_path.joinpath(args.mlir_input)
 
     # For debugging
-    print("--globals:")
-    # print("\n".join(globals()))
-    print(globals())
-    print("--locals:")
-    # print("\n".join(locals()))
-    print(locals())
+    # print("--globals:")
+    # print(globals())
+    # print("--locals:")
+    # print(locals())
 
     if args.mode == Mode.ANDROID:
         if not root_model_path:
@@ -291,7 +419,7 @@ def parse_arguments():
         "--overwrite_compilation",
         action=argparse.BooleanOptionalAction,
         required=False,
-        default=True,
+        default=False,
     )
     parser.add_argument(
         "--mode",
@@ -313,6 +441,12 @@ def parse_arguments():
         help="path to write android adb commands",
         required=False,
     )
+    # parser.add_argument(
+    #     "--benchmark_sudo",
+    #     action=argparse.BooleanOptionalAction,
+    #     required=False,
+    #     default=False,
+    # )
     return parser.parse_args()
 
 
