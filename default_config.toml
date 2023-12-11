@@ -1,0 +1,50 @@
+# iree config.toml
+
+# Paths to iree binaries
+[system_paths]
+iree_source_path="/usr/local/google/home/kooljblack/Code/iree"
+iree_build_path="/usr/local/google/home/kooljblack/Code/iree-build"
+android_build_path="/usr/local/google/home/kooljblack/Code/iree-android-build"
+
+# Model related paths and intermediaries
+input_mlir_folder="/usr/local/google/home/kooljblack/Code/iree-data/android_models"
+combiled_vmfb_folder="/usr/local/google/home/kooljblack/Code/iree-tmp/gemini/vmfb"
+
+# Paths for android artifacts
+[android_paths]
+local_root_dir="/usr/local/google/home/kooljblack/Code/iree-tmp/android_root"
+device_root_dir="/data/local/tmp/android_root"
+
+subdirs.cpu_models="models/llvm-cpu"
+subdirs.scripts="setup"
+
+# Following configs are universally sharable
+
+# IREE compile options and flags:
+[iree-compile]
+options_variantsvariants = [
+    "--iree-opt-data-tiling", 
+    "--iree-llvmcpu-enable-ukernels=all",
+]
+
+# LLVM Options
+iree-llvmcpu-target-cpu = "aarch64-none-linux-android34"
+
+# Diego Features
+iree_llvmcpu_target_cpu_features = "+v9a,+fullfp16,fp-armv8,+neon,+aes,+sha2,+crc,+lse,+rdm,+complxnum,+rcpc,+sha3,+sm4,+dotprod,+fp16fml,+dit,+flagm,+ssbs,+sb,+sve2-aes,+sve2-bitperm,+sve2-sha3,+sve2-sm4,+altnzcv,+fptoint,+bf16,+i8mm,+bti"
+hal-dump-executable-files-to = ""
+
+# IREE benchmark module options and flags:
+[iree-benchmark-module]
+taskset="taskset -a 1f0"
+task_topology_cpu_ids= [0, 1, 2, 3, 4]
+
+benchmark.repetitions = 3
+benchmark.iterations = 1000
+
+
+# These are just for testing...
+[test]
+player_x.color = "blue"
+player_o.color = "green"
+url = "https://tictactoe.example.com"
