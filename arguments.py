@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 import enum
 
+
 @enum.unique
 class Mode(str, enum.Enum):
     LINUX = "linux"
@@ -9,6 +10,7 @@ class Mode(str, enum.Enum):
 
     def __str__(self):
         return self.value
+
 
 def parse_arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Description of argument parser.")
@@ -23,7 +25,7 @@ def parse_arguments() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         required=False,
         default=False,
-        help="Reuses previously compiled artifacts if they exist. Speeds up repeated benchmark runs."
+        help="Reuses previously compiled artifacts if they exist. Speeds up repeated benchmark runs.",
     )
     parser.add_argument(
         "--mode",
@@ -52,6 +54,7 @@ def parse_arguments() -> argparse.ArgumentParser:
         required=False,
     )
     return parser.parse_args()
+
 
 """Parsed arguments for program."""
 args = parse_arguments()

@@ -12,6 +12,7 @@ class TextFileWriter:
         self.file_path = file_path
         if clear_on_start and self.file_path.exists():
             file_path.unlink()
+        file_path.touch()
 
     def write_lines(self, lines: List[str]):
         with open(self.file_path, "a+t") as f:
@@ -55,4 +56,3 @@ def run_command(command: List[str], shell: bool = False, print_command: bool = F
         subprocess.run(formatted_commands, shell=True)
     else:
         subprocess.run(command)
-

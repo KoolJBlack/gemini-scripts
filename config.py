@@ -31,6 +31,8 @@ config_paths = {
     # Local and remote android files
     "local_root_path": Path(config["android_paths"]["local_root_dir"]),
     "local_cpu_vmfb_path": Path(config["android_paths"]["local_root_dir"]).joinpath(config["android_paths"]["subdirs"]["cpu_models"]),
+    
     "device_root_dir": Path(config["android_paths"]["device_root_dir"]),
-    "remote_cpu_vmfb_path": Path(config["android_paths"]["device_root_dir"]).joinpath(config["android_paths"]["subdirs"]["cpu_models"]),
+    "device_benchmark_module_path": Path(config["android_paths"]["device_root_dir"]).joinpath("iree-benchmark-module"),
+    "device_cpu_vmfb_path": Path(config["android_paths"]["device_root_dir"]).joinpath(config["android_paths"]["subdirs"]["cpu_models"]),    
 }

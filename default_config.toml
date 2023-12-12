@@ -22,10 +22,6 @@ subdirs.scripts="setup"
 
 # IREE compile options and flags:
 [iree-compile]
-options_variantsvariants = [
-    "--iree-opt-data-tiling", 
-    "--iree-llvmcpu-enable-ukernels=all",
-]
 
 # LLVM Options
 iree-llvmcpu-target-cpu = "aarch64-none-linux-android34"
@@ -34,10 +30,32 @@ iree-llvmcpu-target-cpu = "aarch64-none-linux-android34"
 iree_llvmcpu_target_cpu_features = "+v9a,+fullfp16,fp-armv8,+neon,+aes,+sha2,+crc,+lse,+rdm,+complxnum,+rcpc,+sha3,+sm4,+dotprod,+fp16fml,+dit,+flagm,+ssbs,+sb,+sve2-aes,+sve2-bitperm,+sve2-sha3,+sve2-sm4,+altnzcv,+fptoint,+bf16,+i8mm,+bti"
 hal-dump-executable-files-to = ""
 
+[[cpu_variants]]
+name="default"
+flags = [
+]
+# [[cpu_variants]]
+# name="DT"
+# flags = [
+#     "--iree-opt-data-tiling", 
+# ]
+# [[cpu_variants]]
+# name="MK"
+# flags = [
+#     "--iree-llvmcpu-enable-ukernels=all",
+# ]
+# [[cpu_variants]]
+# name="DT_MK"
+# flags = [
+#     "--iree-opt-data-tiling", 
+#     "--iree-llvmcpu-enable-ukernels=all",
+# ]
+
+
 # IREE benchmark module options and flags:
 [iree-benchmark-module]
 taskset="taskset -a 1f0"
-task_topology_cpu_ids= [0, 1, 2, 3, 4]
+task_topology_cpu_ids="0,1,2,3,4"
 
 benchmark.repetitions = 3
 benchmark.iterations = 1000
