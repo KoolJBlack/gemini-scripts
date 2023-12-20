@@ -1,56 +1,39 @@
 import argparse
 from pathlib import Path
-import enum
-
-
-@enum.unique
-class Mode(str, enum.Enum):
-    LINUX = "linux"
-    ANDROID = "android"
-
-    def __str__(self):
-        return self.value
 
 
 def parse_arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Description of argument parser.")
     parser.add_argument(
-        "--print_commands",
+        "--print_exec_commands",
         action=argparse.BooleanOptionalAction,
         required=False,
         default=True,
+        help="Prints commands executed by script to shell.",
     )
     parser.add_argument(
         "--overwrite_compilation",
         action=argparse.BooleanOptionalAction,
         required=False,
         default=False,
-        help="Reuses previously compiled artifacts if they exist. Speeds up repeated benchmark runs.",
-    )
-    parser.add_argument(
-        "--mode",
-        type=Mode,
-        help="platform to compile and run for",
-        choices=list(Mode),
-        required=False,
-        default=Mode.ANDROID,
+        help="When false, reuses previously compiled artifacts if they exist. Speeds up repeated benchmark runs.",
     )
     parser.add_argument(
         "--mlir_input",
         type=str,
-        help="folder that contains mlir files to process",
         required=False,
+        help="Folder that contains mlir files to process. Will defult to config if not provided.",
     )
     parser.add_argument(
         "--adb_commands_path",
         type=str,
-        help="path to write android adb commands",
+        help="When provided, outputs a script of adb commands to run benchmarks synced to device. Use to bypass script for repeated runs.",
         required=False,
     )
     parser.add_argument(
         "--results_csv_path",
         type=Path,
-        help="Path to write results csv",
+        help="Path to write benchmark results csv.",
         required=False,
     )
     parser.add_argument(

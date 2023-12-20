@@ -1,17 +1,17 @@
 # default_system_config.toml
 
-# Paths to iree binaries
+# Paths to iree source and binaries
 [system_paths]
-iree_source_path="/usr/local/google/home/kooljblack/Code/iree"
-iree_build_path="/usr/local/google/home/kooljblack/Code/iree-build"
-android_build_path="/usr/local/google/home/kooljblack/Code/iree-build-android"
+iree_source_path="/path/to/iree/source"
+iree_build_path="/path/to/host/iree/build"
+android_build_path="/path/to/android/iree/build"
 
-# Model related paths and intermediaries
-input_mlir_folder="/usr/local/google/home/kooljblack/Code/iree-data/android_models"
+# Path to folder of input gemini models. Can contain subfolders and non mlir files.
+input_mlir_folder="/gemini/models/folder"
 
 # Paths for android artifacts
 [android_paths]
-local_root_dir="/usr/local/google/home/kooljblack/Code/iree-tmp/android_root"
+local_root_dir="/tmp/android_root"
 device_root_dir="/data/local/tmp/android_root"
 
 subdirs.cpu_models="models/llvm-cpu"

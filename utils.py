@@ -3,7 +3,7 @@ import pathlib
 import subprocess
 import stat
 import sys
-from typing import Optional, Sequence, Any, Tuple
+from typing import  Sequence, Any, Tuple
 
 
 class TextFileWriter:
@@ -25,7 +25,6 @@ class TextFileWriter:
             f.write(line + "\n")
 
     def make_exec(self):
-        # Make file exec
         st = os.stat(self.file_path)
         os.chmod(self.file_path, st.st_mode | stat.S_IEXEC)
 
@@ -62,8 +61,6 @@ def execute_cmd(
         print("=" * separator_len + "-->")
         print(formatted_commands)
         print("=" * separator_len)
-    # if verbose:
-    #     print(f"cmd: {args}")
     try:
         if "shell" in kwargs.keys() and kwargs["shell"]:
             return subprocess.run(formatted_commands, check=True, text=True, **kwargs)
