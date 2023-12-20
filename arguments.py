@@ -48,9 +48,21 @@ def parse_arguments() -> argparse.ArgumentParser:
         required=False,
     )
     parser.add_argument(
-        "--config_path",
+        "--results_csv_path",
         type=Path,
-        help="Path to config",
+        help="Path to write results csv",
+        required=False,
+    )
+    parser.add_argument(
+        "--iree_config_path",
+        type=Path,
+        help="Path to iree config. Will be used instead of default when provided.",
+        required=False,
+    )
+    parser.add_argument(
+        "--system_config_path",
+        type=Path,
+        help="Path to system config. Will be used instead of default when provided.",
         required=False,
     )
     return parser.parse_args()

@@ -1,20 +1,21 @@
+import os
+import pathlib
 import subprocess
 import stat
-import os
-from pathlib import Path
-from typing import List
+import sys
+from typing import Optional, Sequence, Any, Tuple
 
 
 class TextFileWriter:
     """Writes output to a persistent file."""
 
-    def __init__(self, file_path: Path, clear_on_start: bool = True):
+    def __init__(self, file_path: pathlib.Path, clear_on_start: bool = True):
         self.file_path = file_path
         if clear_on_start and self.file_path.exists():
             file_path.unlink()
         file_path.touch()
 
-    def write_lines(self, lines: List[str]):
+    def write_lines(self, lines: Sequence[str]):
         with open(self.file_path, "a+t") as f:
             for line in lines:
                 f.write(line + "\n")
@@ -29,30 +30,109 @@ class TextFileWriter:
         os.chmod(self.file_path, st.st_mode | stat.S_IEXEC)
 
 
-def print_file_size(file_path: Path):
-    """Prints the size of a file in GBs to console."""
+def get_file_size(file_path: pathlib.Path) -> Tuple[float, float]:
+    """Returns the size of a file in MBs and GBs."""
     file_stats = os.stat(file_path)
-    # megabytes = file_stats.st_size / (1024 * 1024)
+    megabytes = file_stats.st_size / (1024 * 1024)
     gigabytes = file_stats.st_size / (1024 * 1024 * 1024)
-    print(f"Size of {file_path.name} -- GigaBytes: {gigabytes}")
+    return megabytes, gigabytes
 
 
-def format_command_list(command: List[str]):
-    formatted_commands = list(map(lambda x: x + " \\", command))
+def format_command_list(command: Sequence[Any]):
+    formatted_commands = list(map(lambda x: str(x) + " \\", command))
     formatted_commands[-1] = formatted_commands[-1][:-2]  # Remove the last slash
     formatted_commands = "\n".join(formatted_commands)
     return formatted_commands
 
 
-def run_command(command: List[str], shell: bool = False, print_command: bool = False):
-    """Run command via shell."""
-    formatted_commands = format_command_list(command)
-    if print_command:
+def execute_cmd(
+    args: Sequence[Any], verbose: bool = False, **kwargs
+) -> subprocess.CompletedProcess:
+    """Executes a command and returns the completed process.
+
+    A thin wrapper around subprocess.run that sets some useful defaults and
+    optionally prints out the command being run.
+
+    Raises:
+      CalledProcessError if the command fails.
+    """
+    formatted_commands = format_command_list(args)
+    if verbose:
         separator_len = 10
         print("=" * separator_len + "-->")
         print(formatted_commands)
         print("=" * separator_len)
-    if shell:
-        subprocess.run(formatted_commands, shell=True)
-    else:
-        subprocess.run(command)
+    # if verbose:
+    #     print(f"cmd: {args}")
+    try:
+        if "shell" in kwargs.keys() and kwargs["shell"]:
+            return subprocess.run(formatted_commands, check=True, text=True, **kwargs)
+        else:
+            return subprocess.run(args, check=True, text=True, **kwargs)
+    except subprocess.CalledProcessError as exc:
+        print(
+            (
+                f"\n\nThe following command failed:\n\n{args}"
+                f"\n\nReturn code: {exc.returncode}\n\n"
+            )
+        )
+        if exc.stdout:
+            print(f"Stdout:\n\n{exc.stdout}\n\n")
+        if exc.stderr:
+            print(f"Stderr:\n\n{exc.stderr}\n\n")
+        raise exc
+
+# ============= Android =============
+
+def adb_sync_dir(
+    source_dir: pathlib.Path,
+    dest_dir: pathlib.PurePosixPath,
+    verbose: bool = False,
+) -> pathlib.PurePosixPath:
+    """Pushes content onto the Android device.
+
+    Args:
+      source: the path to the source file.
+      dest: the full dest path on the device.
+      sync: only push files that are newer on the host than the device 
+
+    Returns:
+      The full path to the content on the Android device.
+    """
+    if not source_dir.is_dir():
+       raise RuntimeError("Can only sync directories.")
+    src_dir = str(source_dir.resolve()) + "/."
+    stdout_redirect = None if sys.stdout.isatty() else subprocess.DEVNULL
+    execute_cmd(
+        ["adb", "push", "--sync", src_dir, dest_dir],
+        verbose=verbose,
+        stdout=stdout_redirect,
+    )
+    return dest_dir
+
+
+def adb_push_file(
+    source: pathlib.Path,
+    dest: pathlib.PurePosixPath,
+    sync: bool = False,
+    verbose: bool = False,
+) -> pathlib.PurePosixPath:
+    """Pushes content onto the Android device.
+
+    Args:
+      source: the path to the source file.
+      dest: the full dest path on the device.
+      sync: only push files that are newer on the host than the device 
+
+    Returns:
+      The full path to the content on the Android device.
+    """
+    # When the output is a TTY, keep the default progress info output.
+    # In other cases, redirect progress info to null to avoid bloating log files.
+    stdout_redirect = None if sys.stdout.isatty() else subprocess.DEVNULL
+    execute_cmd(
+        ["adb", "push", "--sync" if sync else None ,source.resolve(), dest],
+        verbose=verbose,
+        stdout=stdout_redirect,
+    )
+    return dest

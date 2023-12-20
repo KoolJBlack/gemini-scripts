@@ -5,126 +5,71 @@ Example usages:
 ...
 """
 
+import atexit
 import os
+import pathlib
 import re
 import shutil
 import subprocess
-import sys
-from pathlib import Path, PurePosixPath
-from typing import Optional, Sequence, Any
+from typing import Optional, Sequence
+from dataclasses import dataclass
 
 from arguments import args, Mode, argparse
-from config import config, config_paths
-from utils import TextFileWriter, print_file_size, run_command
+from config import config, path_config, PathConfig
+from results import CSVResultWriter, parse_benchmark_module_stdout
+from utils import TextFileWriter, get_file_size, execute_cmd, adb_sync_dir
 
-# ============= Report =============
+# ============= Benchmark Case =============
 
+@dataclass
+class BenchmarkVariant:
+    name: str
+    flags: Sequence[str]
 
-# ============= Android =============
+@dataclass
+class BenchmarkCase:
+    model_name: str
+    mlir_path: pathlib.Path
+    local_vmfb_path: pathlib.PurePosixPath
+    device_vmfb_path: pathlib.PurePosixPath
+    benchmark_variant: Optional[BenchmarkVariant]
 
+    @staticmethod
+    def build_for_cpu(
+        mlir_path: pathlib.Path,
+        path_config: PathConfig,
+        benchmark_variant: Optional[BenchmarkVariant] = None):
+        # Model name based on input mlir file and variant (if provided)
+        model_name = mlir_path.stem
+        if model_name.startswith("lm."):
+            model_name = model_name[3:]
+            parent_dir_name = mlir_path.parent.name
+            model_name = parent_dir_name + "-" + model_name
+        if benchmark_variant:
+            model_name += "-" + benchmark_variant.name
 
-def execute_cmd(
-    args: Sequence[Any], verbose: bool = False, **kwargs
-) -> subprocess.CompletedProcess:
-    """Executes a command and returns the completed process.
-
-    A thin wrapper around subprocess.run that sets some useful defaults and
-    optionally prints out the command being run.
-
-    Raises:
-      CalledProcessError if the command fails.
-    """
-    if verbose:
-        print(f"cmd: {args}")
-    try:
-        return subprocess.run(args, check=True, text=True, **kwargs)
-    except subprocess.CalledProcessError as exc:
-        print(
-            (
-                f"\n\nThe following command failed:\n\n{args}"
-                f"\n\nReturn code: {exc.returncode}\n\n"
-            )
+        local_vmfb_path = path_config.local_cpu_vmfb_path.joinpath(model_name).with_suffix(".vmfb")
+        device_vmfb_path = path_config.device_cpu_vmfb_path.joinpath(model_name).with_suffix(".vmfb")
+        return BenchmarkCase(
+            model_name=model_name,
+            mlir_path=mlir_path,
+            local_vmfb_path=local_vmfb_path,
+            device_vmfb_path=device_vmfb_path,
+            benchmark_variant=benchmark_variant,
         )
-        if exc.stdout:
-            print(f"Stdout:\n\n{exc.stdout}\n\n")
-        if exc.stderr:
-            print(f"Stderr:\n\n{exc.stderr}\n\n")
-        raise exc
-
-def adb_start_cmd(
-    cmd_args: Sequence[str],
-    cwd: PurePosixPath = config_paths["device_root_path"],
-    verbose: bool = False,
-) -> subprocess.Popen:
-    """Executes command with adb shell in a directory and returns the handle
-    without waiting for completion.
-
-    Args:
-      cmd_args: a list containing the command to execute and its parameters
-      cwd: the directory to execute the command in
-
-    Returns:
-      A Popen object for the started command.
-    """
-    cmd = ["adb", "shell", "cd", cwd, "&&"]
-    cmd.extend(cmd_args)
-
-    if verbose:
-        print(f"cmd: {cmd}")
-    return subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
-
-def adb_push_file(
-    source: Path,
-    dest: PurePosixPath,
-    sync: bool = False,
-    verbose: bool = False,
-) -> PurePosixPath:
-    """Pushes content onto the Android device.
-
-    Args:
-      source: the path to the source file.
-      dest: the full dest path on the device.
-      sync: only push files that are newer on the host than the device 
-
-    Returns:
-      The full path to the content on the Android device.
-    """
-    # When the output is a TTY, keep the default progress info output.
-    # In other cases, redirect progress info to null to avoid bloating log files.
-    stdout_redirect = None if sys.stdout.isatty() else subprocess.DEVNULL
-    execute_cmd(
-        ["adb", "push", "--sync" if sync else None ,source.resolve(), dest],
-        verbose=verbose,
-        stdout=stdout_redirect,
-    )
-    return dest
-
-def adb_path_exists(android_path: PurePosixPath, verbose: bool = False):
-    """Run stat to check if the path exists."""
-    proc = adb_start_cmd(["stat", str(android_path)], verbose=verbose)
-    return proc.wait() == 0
-
-def adb_sync_dir(
-    source_dir: Path,
-    dest_dir: PurePosixPath,
-    verbose: bool = False,
-) -> PurePosixPath:
-    """Pushes """
-    if not source_dir.is_dir():
-       raise RuntimeError("Can only sync directories.")
-    src_dir = str(source_dir.resolve()) + "/."
-    stdout_redirect = None if sys.stdout.isatty() else subprocess.DEVNULL
-    execute_cmd(
-        ["adb", "push", "--sync", src_dir, dest_dir],
-        verbose=verbose,
-        stdout=stdout_redirect,
-    )
-    return dest_dir
+        
+    def generate_inputs_for_model(self) -> Sequence[str]:
+        """Returns a list of flags for inputs to run model"""
+        return extract_gemini_signature(self.mlir_path)
+    
+    def description_str(self):
+        variant_str = f" --variant: {self.benchmark_variant.name}" if self.benchmark_variant else ""
+        return f"{self.model_name}{variant_str}"
 
 # ============= Gemini =============
 
 
-def extract_gemini_signature(mlir_path: Path) -> Sequence[str]:
+def extract_gemini_signature(mlir_path: pathlib.Path) -> Sequence[str]:
     """Opens a Gemini model and returns input args as list of strings."""
     def extract_signature(function_line: str) -> Sequence[str]:
         inputs = []
@@ -146,18 +91,18 @@ def extract_gemini_signature(mlir_path: Path) -> Sequence[str]:
 
 # ============= Compilation =============
 
-
-def compile_llvmcpu(
-    input_mlir_path: Path,
-    output_vmfb_path: Path,
+def compile_llvm_cpu(
+    input_mlir_path: pathlib.Path,
+    output_vmfb_path: pathlib.Path,
     input_type: str = "stablehlo",
     iree_llvmcpu_target_cpu: Optional[str] = None,
     iree_llvmcpu_target_triple: Optional[str] = None,
     iree_llvmcpu_target_cpu_features: Optional[str] = None,
     additional_flags: Optional[Sequence[str]] = None,
-    iree_hal_dump_executable_files_to: Optional[Path] = None,
+    debug_tracing_flags: bool= True,
+    iree_hal_dump_executable_files_to: Optional[pathlib.Path] = None,
 ) -> None:
-    """Compile model with options."""
+    """Compile model with options for the llvm-cpu backend."""
 
     # Basic compile options
     compile_cpu_command = [
@@ -179,15 +124,15 @@ def compile_llvmcpu(
             f"--iree-llvmcpu-target-cpu-features={iree_llvmcpu_target_cpu_features}"
         )
 
-    # For debugging and inspection
-    compile_cpu_command.extend(
-        [
-            f"--iree-llvmcpu-link-embedded=false",
-            "--iree-vm-emit-polyglot-zip=true",
-            "--iree-llvmcpu-debug-symbols=true",
-            "--iree-vm-bytecode-module-strip-source-map=false",
-        ]
-    )
+    if debug_tracing_flags:
+        compile_cpu_command.extend(
+            [
+                f"--iree-llvmcpu-link-embedded=false",
+                "--iree-vm-emit-polyglot-zip=true",
+                "--iree-llvmcpu-debug-symbols=true",
+                "--iree-vm-bytecode-module-strip-source-map=false",
+            ]
+        )
 
     if iree_hal_dump_executable_files_to:
         compile_cpu_command.extend(
@@ -209,181 +154,186 @@ def compile_llvmcpu(
     )
 
     if not args.overwrite_compilation and output_vmfb_path.exists():
-        print(f"Skipping compilation. File already exists.")
+        print(f"Skipping compilation. File already exists: {output_vmfb_path}")
         return
 
-    run_command(compile_cpu_command, print_command=args.print_commands)
+    execute_cmd(compile_cpu_command, verbose=args.print_commands)
+    
     if not output_vmfb_path.exists():
         raise RuntimeError(f"Failed to compile model: {input_mlir_path}")
 
 
 # ============= Useful Functions =============
 
+def assemble_benchmark_cases(mlir_input_path: pathlib.Path) -> Sequence[BenchmarkCase]:
+    cpu_variants = []
+    for variant in config["cpu_variants"]:
+        cpu_variants.append(BenchmarkVariant(variant["name"], variant["flags"]))
 
-def benchmark_android(model_input_path: Path, adb_commands_path: Optional[Path]):
+    benchmark_cases = []
+    mlir_paths = mlir_input_path.glob("**/*.mlir")
+    mlir_paths = [path for path in mlir_paths]
+    for mlir_path in mlir_paths:
+        if not cpu_variants:
+            benchmark_cases.append(BenchmarkCase.build_for_cpu(
+                mlir_path=mlir_path,
+                path_config=path_config,
+            ))
+        else: 
+            for variant in cpu_variants:
+                benchmark_cases.append(BenchmarkCase.build_for_cpu(
+                    mlir_path=mlir_path,
+                    path_config=path_config,
+                    benchmark_variant=variant
+                ))
+    
+    print(f"Found {len(mlir_paths)} mlir models and {len(cpu_variants)} variant(s). {len(benchmark_cases)} total benchmark(s)")
+    return benchmark_cases
+
+
+
+def benchmark_android(mlir_input_path: pathlib.Path, adb_commands_path: Optional[pathlib.Path]):
     """Run a set of android benchmarks from start to finish."""
+    # Setup benchmark cases
+    benchmark_cases = assemble_benchmark_cases(mlir_input_path)
 
     print("\n===== Setup Local Root =====\n")
-
     # Establish the local android folder and prepare file structure
-    local_root_path = config_paths["local_root_path"]
-    local_cpu_vmfb_path = config_paths["local_cpu_vmfb_path"]
-    local_benchmark_module_path = config_paths["local_benchmark_module_path"]
-    local_scaling_governor = config_paths["local_scaling_governor"]
-    if not local_root_path.exists():
-        print(f"Setting up local android root: {local_root_path}")
-        local_root_path.mkdir()
-        local_cpu_vmfb_path.mkdir(parents=True)
+    if not path_config.local_root_path.exists():
+        print(f"Setting up local android root: {path_config.local_root_path}")
+        path_config.local_root_path.mkdir()
+        path_config.local_cpu_vmfb_path.mkdir(parents=True)
 
-    if not local_benchmark_module_path.exists():
-        iree_benchmark_module_path = config_paths["iree_benchmark_module_path"]
-        print(f"Copying benchmark module: {iree_benchmark_module_path}")
-        shutil.copyfile(iree_benchmark_module_path,local_benchmark_module_path)
+    if not path_config.local_benchmark_module_path.exists():
+        print(f"Copying benchmark module: {path_config.iree_benchmark_module_path}")
+        shutil.copyfile(path_config.iree_benchmark_module_path,path_config.local_benchmark_module_path)
     
-    if not local_scaling_governor.exists():
-        print(f"Copying scaling governor: {iree_benchmark_module_path}")
-        shutil.copyfile(config_paths["iree_scaling_governor"],local_scaling_governor)
-    
+    if not path_config.local_scaling_governor.exists():
+        print(f"Copying scaling governor: {path_config.iree_scaling_governor}")
+        shutil.copyfile(path_config.iree_scaling_governor,path_config.local_scaling_governor)
 
     print("\n===== Running Android Compilation =====\n")
-    # Find all input mlir files.
-    mlir_paths = model_input_path.glob("**/*.mlir")
-    mlir_paths = [path for path in mlir_paths]
-    print(f"Found {len(mlir_paths)} mlir files: {mlir_paths}")
+    for benchmark_case in benchmark_cases:
+        print(f"Compiling benchmark: {benchmark_case.description_str()}")
+        compile_llvm_cpu(
+            input_mlir_path=benchmark_case.mlir_path,
+            output_vmfb_path=benchmark_case.local_vmfb_path,
+            iree_llvmcpu_target_triple="aarch64-none-linux-android34",
+            iree_llvmcpu_target_cpu_features=config["iree-compile"][
+                "iree_llvmcpu_target_cpu_features"
+            ],
+        )
 
-    compiled_vmfb_paths = compile_android_cpu(mlir_paths, adb_commands_path)
+    # Ensure we're running as root
+    execute_cmd(["adb", "root"])
 
-    file_writer = None
-    if adb_commands_path:
-        file_writer = TextFileWriter(Path(adb_commands_path))
-        file_writer.make_exec()
+    print("\n===== Pushing Artifacts to Device =====\n")
+    adb_sync_dir(path_config.local_root_path, path_config.device_root_path, verbose=True)
 
     print("\n===== Generating Android Benchmark Commands =====\n")
-    benchmark_commands = []
-    for mlir_path, vmfb_path in zip(mlir_paths, compiled_vmfb_paths):
-        # Note the file size
-        print_file_size(vmfb_path)
+    if adb_commands_path:
+        file_writer = TextFileWriter(pathlib.Path(adb_commands_path))
+        file_writer.make_exec()
 
-        # Print the command for running via adb
-        model_name = vmfb_path.name
-        run_benchmark_command = generate_adb_benchmark_command(
-            model_name=model_name,
-            mlir_path=mlir_path,
-            vmfb_file=vmfb_path.name,
-        )
-        print(run_benchmark_command)
-        benchmark_commands.append(run_benchmark_command)
+        benchmark_commands = []
+        for benchmark_case in benchmark_cases:
+            # Print the command for running via adb
+            run_benchmark_command = generate_adb_benchmark_command(
+                benchmark_case=benchmark_case,
+                device_benchmark_module_path=path_config.device_benchmark_module_path,
+                taskset=config["iree-benchmark-module"]["taskset"],
+                benchmark_repetitions=config["iree-benchmark-module"]["benchmark_repetitions"]
+            )
+            print(run_benchmark_command)
+            benchmark_commands.append(run_benchmark_command)
+
+            # Format benchmark command to run in console.
+            run_benchmark_command = list(map(lambda x: x + " \\", run_benchmark_command))
+            run_benchmark_command[-1] = run_benchmark_command[-1][:-2]  # Remove the last slash
+
+            commands = [
+                f"# --- Benchmark model: {benchmark_case.description_str()}",
+                f"echo Running benchmark: {benchmark_case.description_str()}",
+            ]
+            commands.extend(run_benchmark_command)
+            commands.append("# ---\n")
+            file_writer.write_lines(commands)
     
-    print("\n===== Pushing Artifacts to Device =====\n")
-    # exists = adb_path_exists(config_paths["device_root_dir"])
-    device_root_path = config_paths["device_root_path"]
-    adb_sync_dir(local_root_path, device_root_path, verbose=True)
-    
+    # Set CPU Scaling frequency for performance. Reset at exit. 
+    set_cpu_frequency_scaling_governor("performance")
+    atexit.register(set_cpu_frequency_scaling_governor, "schedutil")
+
+    csv_results_writer = CSVResultWriter(args.results_csv_path) if args.results_csv_path else None
+    if csv_results_writer:
+        csv_results_writer.initialize_output_csv()
+
     print("\n===== Running Benchmarks =====\n")
-    for mlir_path, vmfb_path, benchmark_command in zip(mlir_paths, compiled_vmfb_paths, benchmark_commands):
-        run_command()
-        print(f"")
-
-
-def compile_android_cpu(
-    input_mlir_paths: Sequence[Path], adb_commands_path: Optional[Path]
-) -> Sequence[Path]:
-    """Compiles list of input mlir files. Returns paths to compiles models matching input list."""
-    compiled_vmfb_paths = []
-    for mlir_path in input_mlir_paths:
-        cpu_variants = config["cpu_variants"]
-        print(f"Running compilation for {len(cpu_variants)} cpu_variants.")
-
-        # Empty variant if none are provided
-        if not cpu_variants:
-            cpu_variants.append({"name": None, "flags": []})
-
-        for variant in cpu_variants:
-            print(f"\nProcessing model {mlir_path} with variant: {variant['name']}")
-
-            # Model name based on input mlir file and variant (if provided)
-            model_name = mlir_path.stem
-            if model_name.startswith("lm."):
-                model_name = model_name[3:]
-                parent_dir_name = mlir_path.parent.name
-                model_name = parent_dir_name + "-" + model_name
-            if variant["name"]:
-                model_name += "-" + variant["name"]
-            vmfb_path = (
-                config_paths["local_cpu_vmfb_path"]
-                .joinpath(model_name)
-                .with_suffix(".vmfb")
+    for benchmark_case, benchmark_command in zip(benchmark_cases, benchmark_commands):
+        print(f"Running benchmark: {benchmark_case.description_str()}")
+        # Note the file size
+        megabytes, _ = get_file_size(benchmark_case.local_vmfb_path)
+        print(f"Size of {benchmark_case.model_name} -- MegaBytes: {megabytes}")
+        # print(f"Should run benchmark command: \n {benchmark_command}")
+        if csv_results_writer:
+            # Redirect stdout/stderr for recording results to CSV
+            process = execute_cmd(benchmark_command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
+            # print(f"The stdout:\n{process.stdout.strip()}")
+            # print(f"The stderr:\n{process.stderr.strip()}")
+            stdout = process.stdout.strip()
+            print(stdout)
+            cpu_time_ms, benchmark_repetitions, peak_mem_bytes = parse_benchmark_module_stdout(stdout=stdout)
+            csv_results_writer.write_csv_result(
+                model_name=benchmark_case.model_name,
+                variant_name=benchmark_case.benchmark_variant.name,
+                cpu_time=cpu_time_ms,
+                benchmark_repetitions=benchmark_repetitions,
+                peak_memory_bytes=peak_mem_bytes,
+                vmfb_size_mb=megabytes
             )
-
-            print(f"Compiling android model for cpu: {model_name}")
-            compile_llvmcpu(
-                input_mlir_path=mlir_path,
-                output_vmfb_path=vmfb_path,
-                iree_llvmcpu_target_triple="aarch64-none-linux-android34",
-                iree_llvmcpu_target_cpu_features=config["iree-compile"][
-                    "iree_llvmcpu_target_cpu_features"
-                ],
-            )
-            compiled_vmfb_paths.append(vmfb_path)
-    return compiled_vmfb_paths
-
+        else: 
+            execute_cmd(benchmark_command, shell=True)
 
 def generate_adb_benchmark_command(
-    model_name: str, mlir_path: Path, vmfb_file: str
-) -> str:
+        benchmark_case: BenchmarkCase,
+        device_benchmark_module_path: pathlib.PurePosixPath,
+        taskset: Optional[str],
+        benchmark_repetitions: Optional[int],
+        ) -> str:
     """Generates and returns adb commands to run model on phone.
     Returns multiline string of commands.
     """
-    taskset = ""
-    if config["iree-benchmark-module"]["taskset"]:
-        taskset = config["iree-benchmark-module"]["taskset"]
-    device_root_dir = Path("/data/local/tmp/android_root")
-
-    benchmark_module_binary_path = device_root_dir.joinpath("iree-benchmark-module")
-    android_vmfb_path = config_paths["device_cpu_vmfb_path"].joinpath(vmfb_file)
-
-    inputs = extract_gemini_signature(mlir_path)
-
     run_benchmark_command = [
         # "IREE_PRESERVE_DYLIB_TEMP_FILES=1",
-        f"adb shell {taskset} .{benchmark_module_binary_path}",
-        f"--module={android_vmfb_path}",
+        f"adb", f"shell {taskset} .{device_benchmark_module_path}",
+        f"--module={benchmark_case.device_vmfb_path}",
         "--device=local-task",
         "--function=main",
         "--print_statistics",
     ]
-    run_benchmark_command.extend(inputs)
+    run_benchmark_command.extend(benchmark_case.generate_inputs_for_model())
 
     if config["iree-benchmark-module"]["task_topology_cpu_ids"]:
         run_benchmark_command.append(
             f"--task_topology_cpu_ids={config['iree-benchmark-module']['task_topology_cpu_ids']}"
         )
+    if benchmark_repetitions:
+        run_benchmark_command.append(
+            f"--benchmark_repetitions={benchmark_repetitions}"
+        )
+    return run_benchmark_command
 
-    # Add ending slash for pretty printing
-    run_benchmark_command = list(map(lambda x: x + " \\", run_benchmark_command))
-    run_benchmark_command[-1] = run_benchmark_command[-1][:-2]  # Remove the last slash
-
-    commands = [
-        f"# --- Run model: {model_name}",
-        f"echo Running model: {model_name}",
-    ]
-    commands.extend(run_benchmark_command)
-    commands.append("# ---\n")
-    return "\n".join(commands)
-
+def set_cpu_frequency_scaling_governor(governor: str):
+    print(f"\n***Setting cpu scaling governor: {governor}***\n")
+    execute_cmd(
+        ["adb", "shell", "su", "root", "sh", str(path_config.device_scaling_governor),  governor],
+        stdout=subprocess.DEVNULL
+    )
 
 # ============= Main =============
 
-
 def main(args: argparse.ArgumentParser):
-    model_input_path = None
-    if args.mlir_input:
-        model_input_path = Path(args.mlir_input)
-    else:
-        model_input_path = config_paths["input_mlir_folder"]
-
     if args.mode == Mode.ANDROID:
-        benchmark_android(model_input_path, args.adb_commands_path)
+        benchmark_android(path_config.input_mlir_folder, args.adb_commands_path)
 
     elif args.mode == Mode.LINUX:
         raise RuntimeError("not implemented yet...")
