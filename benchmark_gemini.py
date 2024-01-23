@@ -30,7 +30,6 @@ Example usages:
 """
 
 import atexit
-import os
 import pathlib
 import re
 import shutil
@@ -41,7 +40,13 @@ from dataclasses import dataclass
 from arguments import args
 from config import config, path_config, PathConfig
 from results import CSVResultWriter, parse_benchmark_module_stdout
-from utils import TextFileWriter, get_file_size, execute_cmd, adb_sync_dir
+from utils import (
+    TextFileWriter,
+    get_file_size,
+    execute_cmd,
+    adb_sync_dir,
+    get_git_commit,
+)
 
 
 @dataclass
@@ -67,6 +72,7 @@ class BenchmarkCase:
         # Model name based on input mlir file and variant (if provided)
         model_name = mlir_path.stem
         if model_name.startswith("lm."):
+            # Remove "lm" prefix that gemini models export with.
             model_name = model_name[3:]
             parent_dir_name = mlir_path.parent.name
             model_name = parent_dir_name + "-" + model_name
@@ -112,12 +118,20 @@ def extract_gemini_signature(mlir_path: pathlib.Path) -> Sequence[str]:
             if "x" not in shape:
                 shape = "x" + shape
             inputs.append(f"--input={shape}=0")
+        if not inputs:
+            raise RuntimeError(
+                f"Unable to extract Gemini signature. Parsing line: {signature}"
+            )
         return inputs
 
     with open(mlir_path) as f:
-        f.readline()  # The first line is the module definition. Skip.
-        func_def = f.readline()
-        return extract_signature(func_def)
+        parse_line = f.readline().strip()
+        while True:
+            # Skip lines until func definition
+            if parse_line.startswith("func.func"):
+                break
+            parse_line = f.readline().strip()
+        return extract_signature(parse_line)
 
 
 def assemble_benchmark_cases(mlir_input_path: pathlib.Path) -> Sequence[BenchmarkCase]:
@@ -167,7 +181,7 @@ def compile_llvm_cpu(
 
     # Basic compile options
     compile_cpu_command = [
-        f"{os.getenv('IREE_BUILD')}/tools/iree-compile",
+        path_config.iree_compile_path,
         f"--iree-input-type={input_type}",
         "--iree-hal-target-backends=llvm-cpu",
         "--mlir-print-debuginfo",
@@ -194,14 +208,12 @@ def compile_llvm_cpu(
                 "--iree-vm-bytecode-module-strip-source-map=false",
             ]
         )
-
     if iree_hal_dump_executable_files_to:
         compile_cpu_command.extend(
             [
                 f"--iree-hal-dump-executable-files-to={iree_hal_dump_executable_files_to}",
             ]
         )
-
     if additional_flags:
         compile_cpu_command.extend(additional_flags)
 
@@ -269,12 +281,31 @@ def set_cpu_frequency_scaling_governor(governor: str):
     )
 
 
+def set_thermal_throttling(enabled: bool):
+    print(f"\n***Setting thermal throttling to: {int(enabled)}***\n")
+    execute_cmd(
+        [
+            "adb",
+            "shell",
+            "su",
+            "root",
+            "setprop",
+            "persist.vendor.disable.thermal.control",
+            str(int(enabled)),
+        ],
+        stdout=subprocess.DEVNULL,
+    )
+
+
 def benchmark_android(
     mlir_input_path: pathlib.Path, adb_commands_path: Optional[pathlib.Path]
 ):
     """Runs android benchmarks from start to finish."""
     # Setup benchmark cases
     benchmark_cases = assemble_benchmark_cases(mlir_input_path)
+
+    commit = get_git_commit(path_config.iree_source_path)
+    print(f"Current IREE commit: {commit}")
 
     print("\n===== Setup Local Root =====\n")
     # Establish the local android folder and prepare file structure
@@ -303,6 +334,9 @@ def benchmark_android(
     print("\n===== Running Android Compilation =====\n")
     for benchmark_case in benchmark_cases:
         print(f"Compiling benchmark: {benchmark_case.description_str()}")
+        additional_flags = []
+        additional_flags.extend(config["iree-compile"]["global-cpu-flags"])
+        additional_flags.extend(benchmark_case.benchmark_variant.flags)
         compile_llvm_cpu(
             input_mlir_path=benchmark_case.mlir_path,
             output_vmfb_path=benchmark_case.local_vmfb_path,
@@ -310,6 +344,7 @@ def benchmark_android(
             iree_llvmcpu_target_cpu_features=config["iree-compile"][
                 "iree_llvmcpu_target_cpu_features"
             ],
+            additional_flags=additional_flags,
         )
 
     # Ensure we're running as root
@@ -357,6 +392,8 @@ def benchmark_android(
 
     # Set CPU Scaling frequency for performance. Reset at exit.
     set_cpu_frequency_scaling_governor("performance")
+    set_thermal_throttling(True)
+    atexit.register(set_thermal_throttling, False)
     atexit.register(set_cpu_frequency_scaling_governor, "schedutil")
 
     csv_results_writer = (

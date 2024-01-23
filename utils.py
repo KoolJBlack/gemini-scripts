@@ -79,6 +79,10 @@ def execute_cmd(
             print(f"Stderr:\n\n{exc.stderr}\n\n")
         raise exc
 
+def get_git_commit(path_to_repo: pathlib.Path) -> str:
+    """Returns the short commit hash oof the repo."""
+    return execute_cmd([f"cd {path_to_repo}; git rev-parse --short HEAD"], shell=True, stdout=subprocess.PIPE).stdout
+
 # ============= Android =============
 
 def adb_sync_dir(

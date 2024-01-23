@@ -53,6 +53,8 @@ class PathConfig:
     """Config for paths used during compilation and benchmarking."""
 
     input_mlir_folder: pathlib.Path
+    # Local source
+    iree_source_path : pathlib.Path
     # Local binary
     iree_compile_path: pathlib.Path
     # IREE Android binaries
@@ -84,6 +86,9 @@ class PathConfig:
 
         return PathConfig(
             input_mlir_folder=model_input_path,
+            iree_source_path=_check_dir_path(
+                pathlib.Path(config["system_paths"]["iree_source_path"])
+            ),
             iree_compile_path=_check_exe_path(
                 pathlib.Path(config["system_paths"]["iree_build_path"]).joinpath(
                     "tools", "iree-compile"

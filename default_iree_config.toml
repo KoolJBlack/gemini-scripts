@@ -6,8 +6,14 @@
 
 # LLVM CPU Options
 iree-llvmcpu-target-cpu = "aarch64-none-linux-android34"
-iree_llvmcpu_target_cpu_features = "+v9a,+fullfp16,fp-armv8,+neon,+aes,+sha2,+crc,+lse,+rdm,+complxnum,+rcpc,+sha3,+sm4,+dotprod,+fp16fml,+dit,+flagm,+ssbs,+sb,+sve2-aes,+sve2-bitperm,+sve2-sha3,+sve2-sm4,+altnzcv,+fptoint,+bf16,+i8mm,+bti"
+iree_llvmcpu_target_cpu_features = "+v9a,+fullfp16,+fp-armv8,+neon,+aes,+sha2,+crc,+lse,+rdm,+complxnum,+rcpc,+sha3,+sm4,+dotprod,+fp16fml,+dit,+flagm,+ssbs,+sb,+sve2-aes,+sve2-bitperm,+sve2-sha3,+sve2-sm4,+altnzcv,+fptoint,+bf16,+i8mm,+bti,+mte,+pauth,+perfmon,+predres,+spe,+ras"
 hal-dump-executable-files-to = ""
+# Additional CPU flags applied to all builds
+global-cpu-flags = [
+    "--iree-input-demote-f64-to-f32=false",
+    "--iree-input-demote-i64-to-i32=false",
+    "--iree-llvmcpu-use-fast-min-max-ops",
+]
 
 # CPU Variants:
 # -- Test variations of a model compiled with different flags.
@@ -15,21 +21,25 @@ hal-dump-executable-files-to = ""
 [[cpu_variants]]
 name="default"
 flags = [
+    "--iree-opt-data-tiling=false",
+    "--iree-llvmcpu-enable-ukernels=none",
 ]
 [[cpu_variants]]
 name="DT"
 flags = [
-    "--iree-opt-data-tiling", 
+    "--iree-opt-data-tiling=true",
+    "--iree-llvmcpu-enable-ukernels=none",
 ]
 [[cpu_variants]]
 name="MK"
 flags = [
+    "--iree-opt-data-tiling=false",
     "--iree-llvmcpu-enable-ukernels=all",
 ]
 [[cpu_variants]]
 name="DT_MK"
 flags = [
-    "--iree-opt-data-tiling", 
+    "--iree-opt-data-tiling=true",
     "--iree-llvmcpu-enable-ukernels=all",
 ]
 
