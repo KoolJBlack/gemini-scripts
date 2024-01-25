@@ -208,6 +208,15 @@ def compile_llvm_cpu(
                 "--iree-vm-bytecode-module-strip-source-map=false",
             ]
         )
+    else:
+        compile_cpu_command.extend(
+            [
+                f"--iree-llvmcpu-link-embedded=true",
+                "--iree-vm-emit-polyglot-zip=false",
+                "--iree-llvmcpu-debug-symbols=false",
+                "--iree-vm-bytecode-module-strip-source-map=true",
+            ]
+        )
     if iree_hal_dump_executable_files_to:
         compile_cpu_command.extend(
             [
@@ -332,6 +341,9 @@ def benchmark_android(
         )
 
     print("\n===== Running Android Compilation =====\n")
+    iree_hal_dump_executable_files_to = config["iree-compile"]["debug-tracing-flags"]
+    if not iree_hal_dump_executable_files_to:
+        iree_hal_dump_executable_files_to = None
     for benchmark_case in benchmark_cases:
         print(f"Compiling benchmark: {benchmark_case.description_str()}")
         additional_flags = []
@@ -345,6 +357,8 @@ def benchmark_android(
                 "iree_llvmcpu_target_cpu_features"
             ],
             additional_flags=additional_flags,
+            debug_tracing_flags=config["iree-compile"]["debug-tracing-flags"],
+            iree_hal_dump_executable_files_to=iree_hal_dump_executable_files_to,
         )
 
     # Ensure we're running as root

@@ -22,7 +22,7 @@ def parse_arguments() -> argparse.ArgumentParser:
         "--mlir_input",
         type=str,
         required=False,
-        help="Folder that contains mlir files to process. Will defult to config if not provided.",
+        help="Folder that contains mlir files to process. Will default to config if not provided.",
     )
     parser.add_argument(
         "--adb_commands_path",
