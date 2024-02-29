@@ -1,9 +1,39 @@
 import argparse
+from enum import Enum
 from pathlib import Path
 
 
+class BenchmarkMode(str, Enum):
+    BENCHMARK = "benchmark"
+    VALIDATE = "validate"
+
+
+class BenchmarkArgumentType(str, Enum):
+    LITERAL = "literal"
+    FILE = "file"
+
+
 def parse_arguments() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Description of argument parser.")
+    parser = argparse.ArgumentParser(
+        prog="benchmark_gemini",
+        description="Python script for benchmarking and validating gemini on mobile.",
+    )
+    parser.add_argument(
+        "--benchmark_mode",
+        type=BenchmarkMode,
+        choices=list(BenchmarkMode),
+        default=BenchmarkMode.BENCHMARK,
+        help="Specifies mode: benchmarking or validation.",
+        required=False,
+    )
+    parser.add_argument(
+        "--benchmark_argument_type",
+        type=BenchmarkArgumentType,
+        choices=list(BenchmarkArgumentType),
+        default=BenchmarkArgumentType.LITERAL,
+        help="Selects method for deriving benchmark arguments",
+        required=False,
+    )
     parser.add_argument(
         "--print_exec_commands",
         action=argparse.BooleanOptionalAction,
@@ -53,3 +83,7 @@ def parse_arguments() -> argparse.ArgumentParser:
 
 """Parsed arguments for program."""
 args = parse_arguments()
+
+# Force argument type to file for validating models.
+if args.benchmark_mode == BenchmarkMode.VALIDATE:
+    args.benchmark_argument_type = BenchmarkArgumentType.FILE

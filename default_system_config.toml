@@ -16,3 +16,7 @@ device_root_dir="/data/local/tmp/android_root"
 
 subdirs.cpu_models="models/llvm-cpu"
 subdirs.gpu_models="models/llvm-gpu"
+
+subdirs.cpu_input="input/llvm-cpu"
+subdirs.cpu_expected_results="expected_results/llvm-cpu"
+subdirs.cpu_actual_results="actual_results/llvm-cpu"

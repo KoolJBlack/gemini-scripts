@@ -54,14 +54,16 @@ class PathConfig:
 
     input_mlir_folder: pathlib.Path
     # Local source
-    iree_source_path : pathlib.Path
+    iree_source_path: pathlib.Path
     # Local binary
     iree_compile_path: pathlib.Path
     # IREE Android binaries
     iree_benchmark_module_path: pathlib.Path
+    iree_run_module_path: pathlib.Path
     iree_scaling_governor: pathlib.Path
 
     local_benchmark_module_path: pathlib.Path
+    local_run_module_path: pathlib.Path
     local_scaling_governor: pathlib.Path
 
     # Local and remote android files
@@ -71,9 +73,18 @@ class PathConfig:
 
     device_root_path: pathlib.PurePosixPath
     device_benchmark_module_path: pathlib.PurePosixPath
+    device_run_module_path: pathlib.PurePosixPath
     device_scaling_governor: pathlib.PurePosixPath
     device_cpu_vmfb_path: pathlib.PurePosixPath
     device_gpu_vmfb_path: pathlib.PurePosixPath
+
+    # Local and remote io file paths
+    local_cpu_input: pathlib.Path
+    local_cpu_expected_results: pathlib.Path
+    local_cpu_actual_results: pathlib.Path
+    device_cpu_input: pathlib.PurePosixPath
+    device_cpu_expected_results: pathlib.PurePosixPath
+    device_cpu_actual_results: pathlib.PurePosixPath
 
     @staticmethod
     def build_from_args(args: argparse.ArgumentParser):
@@ -99,6 +110,11 @@ class PathConfig:
                     "tools", "iree-benchmark-module"
                 )
             ),
+            iree_run_module_path=_check_exe_path(
+                pathlib.Path(config["system_paths"]["android_build_path"]).joinpath(
+                    "tools", "iree-run-module"
+                )
+            ),
             iree_scaling_governor=_check_file_path(
                 pathlib.Path(config["system_paths"]["iree_source_path"]).joinpath(
                     "build_tools", "benchmarks", "set_android_scaling_governor.sh"
@@ -107,6 +123,9 @@ class PathConfig:
             local_benchmark_module_path=pathlib.Path(
                 config["android_paths"]["local_root_dir"]
             ).joinpath("iree-benchmark-module"),
+            local_run_module_path=pathlib.Path(
+                config["android_paths"]["local_root_dir"]
+            ).joinpath("iree-run-module"),
             local_scaling_governor=pathlib.Path(
                 config["android_paths"]["local_root_dir"]
             ).joinpath("set_android_scaling_governor.sh"),
@@ -123,6 +142,9 @@ class PathConfig:
             device_benchmark_module_path=pathlib.PurePosixPath(
                 config["android_paths"]["device_root_dir"]
             ).joinpath("iree-benchmark-module"),
+            device_run_module_path=pathlib.PurePosixPath(
+                config["android_paths"]["device_root_dir"]
+            ).joinpath("iree-run-module"),
             device_scaling_governor=pathlib.Path(
                 config["android_paths"]["device_root_dir"]
             ).joinpath("set_android_scaling_governor.sh"),
@@ -132,6 +154,24 @@ class PathConfig:
             device_gpu_vmfb_path=pathlib.PurePosixPath(
                 config["android_paths"]["device_root_dir"]
             ).joinpath(config["android_paths"]["subdirs"]["gpu_models"]),
+            local_cpu_input=pathlib.Path(
+                config["android_paths"]["local_root_dir"]
+            ).joinpath(config["android_paths"]["subdirs"]["cpu_input"]),
+            local_cpu_expected_results=pathlib.Path(
+                config["android_paths"]["local_root_dir"]
+            ).joinpath(config["android_paths"]["subdirs"]["cpu_expected_results"]),
+            local_cpu_actual_results=pathlib.Path(
+                config["android_paths"]["local_root_dir"]
+            ).joinpath(config["android_paths"]["subdirs"]["cpu_actual_results"]),
+            device_cpu_input=pathlib.PurePosixPath(
+                config["android_paths"]["device_root_dir"]
+            ).joinpath(config["android_paths"]["subdirs"]["cpu_input"]),
+            device_cpu_expected_results=pathlib.PurePosixPath(
+                config["android_paths"]["device_root_dir"]
+            ).joinpath(config["android_paths"]["subdirs"]["cpu_expected_results"]),
+            device_cpu_actual_results=pathlib.PurePosixPath(
+                config["android_paths"]["device_root_dir"]
+            ).joinpath(config["android_paths"]["subdirs"]["cpu_actual_results"]),
         )
 
 

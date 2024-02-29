@@ -3,7 +3,7 @@ import pathlib
 import subprocess
 import stat
 import sys
-from typing import  Sequence, Any, Tuple
+from typing import Sequence, Any, Tuple
 
 
 class TextFileWriter:
@@ -79,11 +79,28 @@ def execute_cmd(
             print(f"Stderr:\n\n{exc.stderr}\n\n")
         raise exc
 
+
 def get_git_commit(path_to_repo: pathlib.Path) -> str:
     """Returns the short commit hash oof the repo."""
-    return execute_cmd([f"cd {path_to_repo}; git rev-parse --short HEAD"], shell=True, stdout=subprocess.PIPE).stdout
+    return execute_cmd(
+        [f"cd {path_to_repo}; git rev-parse --short HEAD"],
+        shell=True,
+        stdout=subprocess.PIPE,
+    ).stdout
 
 # ============= Android =============
+
+def adb_exec(args: Sequence[str], verbose: bool = False) -> subprocess.CompletedProcess:
+    """Executes a command via ADB shell and returns the completed process."""
+    run_command = ["adb", "shell"]
+    run_command.extend(args)
+    stdout_redirect = None if sys.stdout.isatty() else subprocess.DEVNULL
+    return execute_cmd(
+        run_command,
+        verbose=verbose,
+        stdout=stdout_redirect,
+    )
+
 
 def adb_sync_dir(
     source_dir: pathlib.Path,
@@ -95,13 +112,13 @@ def adb_sync_dir(
     Args:
       source: the path to the source file.
       dest: the full dest path on the device.
-      sync: only push files that are newer on the host than the device 
+      sync: only push files that are newer on the host than the device
 
     Returns:
       The full path to the content on the Android device.
     """
     if not source_dir.is_dir():
-       raise RuntimeError("Can only sync directories.")
+        raise RuntimeError("Can only push sync directories.")
     src_dir = str(source_dir.resolve()) + "/."
     stdout_redirect = None if sys.stdout.isatty() else subprocess.DEVNULL
     execute_cmd(
@@ -110,6 +127,34 @@ def adb_sync_dir(
         stdout=stdout_redirect,
     )
     return dest_dir
+
+
+def adb_pull_dir(
+    source: pathlib.PurePosixPath,
+    destination: pathlib.Path,
+    verbose: bool = False,
+) -> pathlib.PurePosixPath:
+    """Pulls content from the Android device.
+
+    Args:
+      src: the full src path from the device.
+      dest: the path to the source dir..
+      sync: only pull files that are newer on the device than the host
+
+    Returns:
+      The full path to the content on the host.
+    """
+    if not destination.is_dir():
+        raise RuntimeError(f"Can only pull directories: {destination}")
+    dest_dir = str(destination.resolve()) + "/."
+    src_dir = str(source) + "/."
+    stdout_redirect = None if sys.stdout.isatty() else subprocess.DEVNULL
+    execute_cmd(
+        ["adb", "pull", "--sync", src_dir, dest_dir],
+        verbose=verbose,
+        stdout=stdout_redirect,
+    )
+    return destination
 
 
 def adb_push_file(
@@ -123,7 +168,7 @@ def adb_push_file(
     Args:
       source: the path to the source file.
       dest: the full dest path on the device.
-      sync: only push files that are newer on the host than the device 
+      sync: only push files that are newer on the host than the device
 
     Returns:
       The full path to the content on the Android device.
@@ -132,7 +177,7 @@ def adb_push_file(
     # In other cases, redirect progress info to null to avoid bloating log files.
     stdout_redirect = None if sys.stdout.isatty() else subprocess.DEVNULL
     execute_cmd(
-        ["adb", "push", "--sync" if sync else None ,source.resolve(), dest],
+        ["adb", "push", "--sync" if sync else None, source.resolve(), dest],
         verbose=verbose,
         stdout=stdout_redirect,
     )
