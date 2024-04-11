@@ -30,15 +30,17 @@ Example usages:
 """
 
 import atexit
+import glob
 import numpy as np
 import pathlib
-import re
 import shutil
 import subprocess
+import tomllib
 from typing import Optional, Sequence
 from dataclasses import dataclass
 
 from arguments import args, BenchmarkArgumentType, BenchmarkMode
+from benchmark_case import BenchmarkVariant, BenchmarkCase
 from config import config, path_config, PathConfig
 from results import CSVResultWriter, parse_benchmark_module_stdout
 from utils import (
@@ -50,176 +52,6 @@ from utils import (
     adb_pull_dir,
 )
 
-gemini_input_npy_suffix_mapping = [
-    "_input_ids.npy",
-    "_input_prefix_lengths.npy",
-    "_input_key.npy",
-]
-gemini_output_npy_suffix_mapping = [
-    "_xla_decode_lengths.npy",
-    "_xla_generated_ids.npy",
-    "_xla_output_ids.npy",  # check this -- input prompt plus 256 generated tokens.
-    "_xla_prefix_lengths.npy",
-    "_xla_scores.npy",  # See if this matches up but if not don't worry about it.
-]
-
-
-@dataclass
-class BenchmarkArgument:
-    arg: str
-    type: BenchmarkArgumentType
-    input: bool  # if true, input arg, else output arg
-    source_file: Optional[pathlib.Path]
-
-
-@dataclass
-class BenchmarkVariant:
-    name: str
-    flags: Sequence[str]
-
-
-@dataclass
-class BenchmarkCase:
-    model_name: str
-    mlir_path: pathlib.Path
-    local_vmfb_path: pathlib.PurePosixPath
-    device_vmfb_path: pathlib.PurePosixPath
-    benchmark_variant: Optional[BenchmarkVariant]
-    benchmark_arguments: Sequence[BenchmarkArgument]
-    local_cpu_input_dir: pathlib.Path
-    local_cpu_expected_results_dir: pathlib.Path
-    local_cpu_actual_results_dir: pathlib.Path
-    device_cpu_input_dir: pathlib.PurePosixPath
-    device_cpu_expected_results_dir: pathlib.PurePosixPath
-    device_cpu_actual_results_dir: pathlib.PurePosixPath
-
-    @staticmethod
-    def build_for_cpu(
-        mlir_path: pathlib.Path,
-        path_config: PathConfig,
-        benchmark_variant: Optional[BenchmarkVariant] = None,
-        benchmark_argument_type: BenchmarkArgumentType = BenchmarkArgumentType.LITERAL,
-    ):
-        # Model name based on input mlir file and variant (if provided)
-        model_name = mlir_path.stem
-        if model_name.startswith("lm."):
-            # Remove "lm" prefix that gemini models export with.
-            model_name = model_name[3:]
-            parent_dir_name = mlir_path.parent.name
-            model_name = parent_dir_name + "-" + model_name
-        if benchmark_variant:
-            model_name += "-" + benchmark_variant.name
-
-        local_vmfb_path = path_config.local_cpu_vmfb_path.joinpath(
-            model_name
-        ).with_suffix(".vmfb")
-        device_vmfb_path = path_config.device_cpu_vmfb_path.joinpath(
-            model_name
-        ).with_suffix(".vmfb")
-
-        # Benchmark argument setup
-        benchmark_arguments = []
-        if benchmark_argument_type == BenchmarkArgumentType.LITERAL:
-            inputs = extract_gemini_input_signature(mlir_path)
-            benchmark_arguments = [
-                BenchmarkArgument(input, BenchmarkArgumentType.LITERAL, True, None)
-                for input in inputs
-            ]
-        elif benchmark_argument_type == BenchmarkArgumentType.FILE:
-            # Gemini npy files should be in the same folder as the model. Map them to arguments using known order.
-            def build_file_argument(
-                npy_suffix: str, input: bool, parent_dir_files: list[pathlib.Path]
-            ):
-                selected_file = None
-                for file in parent_dir_files:
-                    if str(file).endswith(npy_suffix):
-                        selected_file = file
-                        break
-                if not selected_file:
-                    raise RuntimeError(
-                        f"Unable to find gemini input with suffix: {npy_suffix}"
-                    )
-                return BenchmarkArgument(
-                    selected_file.name, BenchmarkArgumentType.FILE, input, selected_file
-                )
-
-            parent_dir_files = list(mlir_path.parent.glob("*.npy"))
-            for input_npy_suffix in gemini_input_npy_suffix_mapping:
-                benchmark_arguments.append(
-                    build_file_argument(input_npy_suffix, True, parent_dir_files)
-                )
-            for output_npy_suffix in gemini_output_npy_suffix_mapping:
-                benchmark_arguments.append(
-                    build_file_argument(output_npy_suffix, False, parent_dir_files)
-                )
-
-        # File argument paths
-        local_cpu_input_dir = path_config.local_cpu_input.joinpath(model_name)
-        local_cpu_expected_results_dir = (
-            path_config.local_cpu_expected_results.joinpath(model_name)
-        )
-        local_cpu_actual_results_dir = path_config.local_cpu_actual_results.joinpath(
-            model_name
-        )
-        device_cpu_input_dir = path_config.device_cpu_input.joinpath(model_name)
-        device_cpu_expected_results_dir = (
-            path_config.device_cpu_expected_results.joinpath(model_name)
-        )
-        device_cpu_actual_results_dir = path_config.device_cpu_actual_results.joinpath(
-            model_name
-        )
-
-        return BenchmarkCase(
-            model_name=model_name,
-            mlir_path=mlir_path,
-            local_vmfb_path=local_vmfb_path,
-            device_vmfb_path=device_vmfb_path,
-            benchmark_variant=benchmark_variant,
-            benchmark_arguments=benchmark_arguments,
-            local_cpu_input_dir=local_cpu_input_dir,
-            local_cpu_expected_results_dir=local_cpu_expected_results_dir,
-            local_cpu_actual_results_dir=local_cpu_actual_results_dir,
-            device_cpu_input_dir=device_cpu_input_dir,
-            device_cpu_expected_results_dir=device_cpu_expected_results_dir,
-            device_cpu_actual_results_dir=device_cpu_actual_results_dir,
-        )
-
-    def description_str(self):
-        variant_str = (
-            f" --variant: {self.benchmark_variant.name}"
-            if self.benchmark_variant
-            else ""
-        )
-        return f"{self.model_name}{variant_str}"
-
-
-def extract_gemini_input_signature(mlir_path: pathlib.Path) -> Sequence[str]:
-    """Opens a Gemini model and returns zero'd input args as list of strings."""
-
-    def extract_signature(function_line: str) -> Sequence[str]:
-        inputs = []
-        signature = function_line.split("->")[0]
-        specs = re.findall(r"tensor\<[0-9a-z]*\>", signature)
-        for spec in specs:
-            shape = spec[len("tensor<") : -1]
-            if "x" not in shape:
-                shape = "x" + shape
-            inputs.append(f"{shape}=0")
-        if not inputs:
-            raise RuntimeError(
-                f"Unable to extract Gemini signature. Parsing line: {signature}"
-            )
-        return inputs
-
-    with open(mlir_path) as f:
-        parse_line = f.readline().strip()
-        while True:
-            # Skip lines until func definition
-            if parse_line.startswith("func.func"):
-                break
-            parse_line = f.readline().strip()
-        return extract_signature(parse_line)
-
 
 def assemble_benchmark_cases(mlir_input_path: pathlib.Path) -> Sequence[BenchmarkCase]:
     cpu_variants = []
@@ -227,8 +59,9 @@ def assemble_benchmark_cases(mlir_input_path: pathlib.Path) -> Sequence[Benchmar
         cpu_variants.append(BenchmarkVariant(variant["name"], variant["flags"]))
 
     benchmark_cases = []
-    mlir_paths = mlir_input_path.glob("**/*.mlir")
-    mlir_paths = [path for path in mlir_paths]
+    # mlir_paths = mlir_input_path.glob("**/*.mlir")
+    mlir_paths = glob.glob(str(mlir_input_path.joinpath("**/*.mlir")), recursive=True)
+    mlir_paths = [pathlib.Path(path) for path in mlir_paths]
     for mlir_path in mlir_paths:
         if not cpu_variants:
             benchmark_cases.append(
@@ -255,6 +88,38 @@ def assemble_benchmark_cases(mlir_input_path: pathlib.Path) -> Sequence[Benchmar
     return benchmark_cases
 
 
+def assemble_custom_benchmark_cases(
+    benchmark_cases_path: pathlib.Path, path_config: PathConfig
+) -> Sequence[BenchmarkCase]:
+    raw_custom_benchmark_cases = tomllib.loads(benchmark_cases_path.read_text())
+    benchmark_cases = []
+    # TODO: Support benchmark variants for custom benchmark cases
+    for raw_custom_benchmark_case in raw_custom_benchmark_cases["benchmark_case"]:
+        compile_path = (
+            pathlib.Path(raw_custom_benchmark_case["compile_path"])
+            if raw_custom_benchmark_case["compile_path"]
+            else None
+        )
+        additional_compile_flags = raw_custom_benchmark_case["compile_flags"]
+        benchmark_argument_type = BenchmarkArgumentType.from_str(
+            raw_custom_benchmark_case["benchmark_argument_type"]
+        )
+        benchmark_case = BenchmarkCase.build_custom_for_cpu(
+            model_name=raw_custom_benchmark_case["model_name"],
+            mlir_path=pathlib.Path(raw_custom_benchmark_case["mlir_input_path"]),
+            iree_compile_path=compile_path,
+            iree_compile_flags=additional_compile_flags,
+            path_config=path_config,
+            benchmark_variant=None,
+            benchmark_argument_type=benchmark_argument_type,
+        )
+        benchmark_cases.append(benchmark_case)
+    print(
+        f"Found {len(benchmark_cases)} custom benchmark cases provided by: {benchmark_cases_path}"
+    )
+    return benchmark_cases
+
+
 def compile_llvm_cpu(
     input_mlir_path: pathlib.Path,
     output_vmfb_path: pathlib.Path,
@@ -265,12 +130,17 @@ def compile_llvm_cpu(
     additional_flags: Optional[Sequence[str]] = None,
     debug_tracing_flags: bool = True,
     iree_hal_dump_executable_files_to: Optional[pathlib.Path] = None,
+    iree_compile_override_path: Optional[pathlib.Path] = None,
 ) -> None:
     """Compile model with options for the llvm-cpu backend."""
-
+    compile_path = (
+        iree_compile_override_path
+        if iree_compile_override_path
+        else path_config.iree_compile_path
+    )
     # Basic compile options
     compile_cpu_command = [
-        path_config.iree_compile_path,
+        compile_path,
         f"--iree-input-type={input_type}",
         "--iree-hal-target-backends=llvm-cpu",
         "--mlir-print-debuginfo",
@@ -418,7 +288,7 @@ def set_thermal_throttling(enabled: bool):
 
 
 def copy_file_with_permissions(src: pathlib.Path, dest: pathlib.Path):
-    """ Copies a file from src to dest while preserving permissions."""
+    """Copies a file from src to dest while preserving permissions."""
     shutil.copyfile(
         src,
         dest,
@@ -433,7 +303,12 @@ def benchmark_android(
 ):
     """Runs android benchmarks from start to finish."""
     # Setup benchmark cases
-    benchmark_cases = assemble_benchmark_cases(mlir_input_path)
+    if args.custom_benchmark_cases:
+        benchmark_cases = assemble_custom_benchmark_cases(
+            pathlib.Path(args.custom_benchmark_cases), path_config
+        )
+    else:
+        benchmark_cases = assemble_benchmark_cases(mlir_input_path)
 
     commit = get_git_commit(path_config.iree_source_path)
     print(f"Current IREE commit: {commit}")
@@ -495,14 +370,18 @@ def benchmark_android(
                     ).touch()
 
     print("\n===== Running Android Compilation =====\n")
-    iree_hal_dump_executable_files_to = config["iree-compile"]["debug-tracing-flags"]
+    iree_hal_dump_executable_files_to = config["iree-compile"][
+        "hal-dump-executable-files-to "
+    ]
     if not iree_hal_dump_executable_files_to:
         iree_hal_dump_executable_files_to = None
     for benchmark_case in benchmark_cases:
         print(f"Compiling benchmark: {benchmark_case.description_str()}")
         additional_flags = []
+        additional_flags.extend(benchmark_case.iree_compile_additional_flags)
         additional_flags.extend(config["iree-compile"]["global-cpu-flags"])
-        additional_flags.extend(benchmark_case.benchmark_variant.flags)
+        if benchmark_case.benchmark_variant:
+            additional_flags.extend(benchmark_case.benchmark_variant.flags)
         compile_llvm_cpu(
             input_mlir_path=benchmark_case.mlir_path,
             output_vmfb_path=benchmark_case.local_vmfb_path,
@@ -513,6 +392,7 @@ def benchmark_android(
             additional_flags=additional_flags,
             debug_tracing_flags=config["iree-compile"]["debug-tracing-flags"],
             iree_hal_dump_executable_files_to=iree_hal_dump_executable_files_to,
+            iree_compile_override_path=benchmark_case.iree_compile_path_override,
         )
 
     # Ensure we're running as root

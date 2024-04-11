@@ -1,0 +1,20 @@
+
+# Custom IREE Benchmark Case Definitions. 
+# Use in lieu of auto-derived benchmark case allowing for for flexibility in development. 
+# ===============================
+
+[[benchmark_case]]
+model_name = "Gemini_custom_benchmark_case_name"
+mlir_input_path = "path/to/mlir/file"
+
+# Compilation flags:
+compile_mode = "cpu"
+# [Optional] Custom compile path. Leave blank to default to system_config compiler
+compile_path = "path/to/iree-compile"
+# [Optional] Additional compiler
+compile_flags = [
+    # "--mlir-disable-threading",
+    # "--mlir-print-ir-after=iree-llvmcpu-virtual-vector-lowering",
+    ]
+# Benchmark argument type for this benchmark case
+benchmark_argument_type="file"

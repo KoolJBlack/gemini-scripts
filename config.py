@@ -1,6 +1,7 @@
 import os
 import pathlib
 import tomllib
+import sys
 from dataclasses import dataclass
 
 from arguments import args, argparse
@@ -175,4 +176,8 @@ class PathConfig:
         )
 
 
-path_config = PathConfig.build_from_args(args)
+path_config = None
+if len(sys.argv) > 1:
+    path_config = PathConfig.build_from_args(args)
+else:
+    print("WARNING: config module loaded with `args`. `path_config` is not set!")

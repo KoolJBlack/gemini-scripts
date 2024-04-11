@@ -16,6 +16,7 @@ global-cpu-flags = [
     "--iree-input-demote-f64-to-f32=false",
     "--iree-input-demote-i64-to-i32=false",
     "--iree-llvmcpu-use-fast-min-max-ops",
+    "--iree-llvmcpu-enable-vector-contract-custom-kernels=false",
 ]
 
 # CPU Variants:
@@ -50,5 +51,5 @@ flags = [
 # =======================================
 [iree-benchmark-module]
 taskset="taskset -a 1f0"
-task_topology_cpu_ids="0,1,2,3,4"
+task_topology_cpu_ids="4,5,6,7,8"
 benchmark_repetitions = 3

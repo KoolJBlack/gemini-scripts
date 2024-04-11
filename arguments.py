@@ -1,16 +1,20 @@
 import argparse
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
 
-class BenchmarkMode(str, Enum):
+class BenchmarkMode(StrEnum):
     BENCHMARK = "benchmark"
     VALIDATE = "validate"
 
 
-class BenchmarkArgumentType(str, Enum):
+class BenchmarkArgumentType(StrEnum):
     LITERAL = "literal"
     FILE = "file"
+
+    @staticmethod
+    def from_str(label: str):
+        return BenchmarkArgumentType(label.lower())
 
 
 def parse_arguments() -> argparse.ArgumentParser:
@@ -76,6 +80,12 @@ def parse_arguments() -> argparse.ArgumentParser:
         "--system_config_path",
         type=Path,
         help="Path to system config. Will be used instead of default when provided.",
+        required=False,
+    )
+    parser.add_argument(
+        "--custom_benchmark_cases",
+        type=Path,
+        help="Path to a custom benchmark_cases.toml. This will override the derived benchmark cases from the gemini folder if provided.",
         required=False,
     )
     return parser.parse_args()
