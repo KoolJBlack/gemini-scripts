@@ -1,6 +1,6 @@
 import pathlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 from arguments import args, BenchmarkArgumentType, BenchmarkMode
@@ -19,6 +19,13 @@ gemini_output_npy_suffix_mapping = [
     "_xla_scores.npy",  # See if this matches up but if not don't worry about it.
 ]
 
+gemma_input_npy_suffix_mapping = [
+    "_input_ids.npy",
+    "_input_prefix_lengths.npy",
+    "_input_key.npy",
+]
+gemma_output_npy_suffix_mapping = []
+
 
 @dataclass
 class BenchmarkArgument:
@@ -26,6 +33,13 @@ class BenchmarkArgument:
     type: BenchmarkArgumentType
     input: bool  # if true, input arg, else output arg
     source_file: Optional[pathlib.Path]
+    is_file: bool = field(init=False)
+
+    def __post_init__(self):
+        self.is_file = (
+            self.type == BenchmarkArgumentType.GEMINI
+            or self.type == BenchmarkArgumentType.GEMMA
+        )
 
 
 @dataclass
@@ -212,7 +226,10 @@ def setup_gemini_arguments(
             BenchmarkArgument(input, BenchmarkArgumentType.LITERAL, True, None)
             for input in inputs
         ]
-    elif benchmark_argument_type == BenchmarkArgumentType.FILE:
+    elif (
+        benchmark_argument_type == BenchmarkArgumentType.GEMINI
+        or benchmark_argument_type == BenchmarkArgumentType.GEMMA
+    ):
         # Gemini npy files should be in the same folder as the model. Map them to arguments using known order.
         def build_file_argument(
             npy_suffix: str, input: bool, parent_dir_files: list[pathlib.Path]
@@ -227,16 +244,28 @@ def setup_gemini_arguments(
                     f"Unable to find gemini input with suffix: {npy_suffix}"
                 )
             return BenchmarkArgument(
-                selected_file.name, BenchmarkArgumentType.FILE, input, selected_file
+                selected_file.name, benchmark_argument_type, input, selected_file
             )
 
         parent_dir_files = list(mlir_path.parent.glob("*.npy"))
-        for input_npy_suffix in gemini_input_npy_suffix_mapping:
-            benchmark_arguments.append(
-                build_file_argument(input_npy_suffix, True, parent_dir_files)
-            )
-        for output_npy_suffix in gemini_output_npy_suffix_mapping:
-            benchmark_arguments.append(
-                build_file_argument(output_npy_suffix, False, parent_dir_files)
-            )
+        if benchmark_argument_type == BenchmarkArgumentType.GEMINI:
+            for input_npy_suffix in gemini_input_npy_suffix_mapping:
+                benchmark_arguments.append(
+                    build_file_argument(input_npy_suffix, True, parent_dir_files)
+                )
+            for output_npy_suffix in gemini_output_npy_suffix_mapping:
+                benchmark_arguments.append(
+                    build_file_argument(output_npy_suffix, False, parent_dir_files)
+                )
+        elif benchmark_argument_type == BenchmarkArgumentType.GEMMA:
+            for input_npy_suffix in gemma_input_npy_suffix_mapping:
+                benchmark_arguments.append(
+                    build_file_argument(input_npy_suffix, True, parent_dir_files)
+                )
+            for output_npy_suffix in gemma_output_npy_suffix_mapping:
+                benchmark_arguments.append(
+                    build_file_argument(output_npy_suffix, False, parent_dir_files)
+                )
+    else:
+        raise RuntimeError("Unhandled benchmark argument type.")
     return benchmark_arguments

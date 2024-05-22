@@ -238,7 +238,7 @@ def generate_adb_benchmark_command(
     benchmark_arguments = []
     for argument in benchmark_case.benchmark_arguments:
         prefix = "--input=" if argument.input else "--output="
-        if argument.type == BenchmarkArgumentType.FILE:
+        if argument.is_file:
             prefix += "@"
             arg_path = (
                 path_config.device_cpu_input
@@ -344,7 +344,7 @@ def benchmark_android(
     print("\n===== Copying IO files =====\n")
     for benchmark_case in benchmark_cases:
         for benchmark_argument in benchmark_case.benchmark_arguments:
-            if benchmark_argument.type == BenchmarkArgumentType.FILE:
+            if benchmark_argument.is_file:
                 # Copy source io file to local root
                 if benchmark_argument.input:
                     benchmark_case.local_cpu_input_dir.mkdir(exist_ok=True)
@@ -371,7 +371,7 @@ def benchmark_android(
 
     print("\n===== Running Android Compilation =====\n")
     iree_hal_dump_executable_files_to = config["iree-compile"][
-        "hal-dump-executable-files-to "
+        "hal-dump-executable-files-to"
     ]
     if not iree_hal_dump_executable_files_to:
         iree_hal_dump_executable_files_to = None
@@ -480,9 +480,14 @@ def benchmark_android(
                 benchmark_repetitions,
                 peak_mem_bytes,
             ) = parse_benchmark_module_stdout(stdout=stdout)
+            variant_name = (
+                benchmark_case.benchmark_variant.name
+                if benchmark_case.benchmark_variant
+                else ""
+            )
             csv_results_writer.write_csv_result(
                 model_name=benchmark_case.model_name,
-                variant_name=benchmark_case.benchmark_variant.name,
+                variant_name=variant_name,
                 cpu_time=cpu_time_ms,
                 benchmark_repetitions=benchmark_repetitions,
                 peak_memory_bytes=peak_mem_bytes,

@@ -10,7 +10,8 @@ class BenchmarkMode(StrEnum):
 
 class BenchmarkArgumentType(StrEnum):
     LITERAL = "literal"
-    FILE = "file"
+    GEMINI = "gemini"
+    GEMMA = "gemma"
 
     @staticmethod
     def from_str(label: str):
@@ -96,4 +97,4 @@ args = parse_arguments()
 
 # Force argument type to file for validating models.
 if args.benchmark_mode == BenchmarkMode.VALIDATE:
-    args.benchmark_argument_type = BenchmarkArgumentType.FILE
+    args.benchmark_argument_type = BenchmarkArgumentType.GEMINI
